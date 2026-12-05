@@ -22,6 +22,25 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--gold); out
 [hidden] { display: none !important; }
 h1, h2, p, ol { margin: 0; }
 
+.distress {
+  position: absolute;
+  left: 16px;
+  top: 64px;
+  width: min(270px, calc(100% - 32px));
+  padding: 12px 14px;
+  background: #251b27f7;
+  color: #fff0e3;
+  border: 1px solid #8d625e;
+  border-left: 3px solid #f1af8c;
+  box-shadow: 0 8px 25px #0a101a99;
+}
+.distress-label { display: flex; justify-content: space-between; color: #ffbc98; font: 700 14px var(--mono); }
+.distress-meter { height: 3px; margin: 8px 0; background: #654648; }
+.distress-meter i { display: block; height: 100%; background: #ffbc98; }
+.distress p { font-size: 12px; margin-bottom: 8px; }
+.distress button { width: 100%; min-height: 32px; padding: 3px 8px; color: #fff0e3; background: #49292d; border: 1px solid #c78976; font-weight: 650; }
+.distress button:disabled { color: #dbbbb1; background: #30222e; border-color: #775052; }
+
 .console {
   display: flex;
   flex-direction: column;

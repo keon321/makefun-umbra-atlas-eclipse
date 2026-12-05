@@ -118,6 +118,7 @@
     get('sound').setAttribute('aria-pressed', sound);
   });
   targets.addEventListener('change', event => select(event.target.value));
+  get('intercept').addEventListener('click', respondToRescue);
   get('map').addEventListener('pointerdown', event => {
     const site = map.hit(event.clientX, event.clientY);
     if (site) select(site.id);
@@ -139,6 +140,7 @@
     if (event.code === 'KeyC') survey('core');
     if (event.code === 'KeyE') transfer(flight.extract);
     if (event.code === 'KeyJ') transfer(flight.relay);
+    if (event.code === 'KeyR') respondToRescue();
   });
   window.addEventListener('keyup', event => keys.delete(event.code));
   window.addEventListener('blur', () => keys.clear());
@@ -155,6 +157,28 @@
   function change(id, text) {
     const node = get(id);
     if (node.textContent !== text) node.textContent = text;
+  }
+
+  function respondToRescue() {
+    if (paused || state.phase !== 'flying' || state.rescue.phase !== 'signal' || state.survey?.mode === 'rescue') return;
+    if (flight.available(state, flight.rescueSite)) transfer(flight.linkLifeboat);
+    else select(flight.rescueSite.id);
+  }
+
+  function updateRescue() {
+    const active = state.phase === 'flying' && state.rescue.phase === 'signal';
+    get('distress').hidden = !active;
+    if (!active) return;
+    const tether = state.survey?.mode === 'rescue' ? state.survey : null;
+    const inRange = flight.available(state, flight.rescueSite);
+    const enRoute = state.autopilot && state.selected === flight.rescueSite.id;
+    const remaining = state.rescue.expires - state.elapsed;
+    change('distress-time', clock(remaining));
+    get('distress-bar').style.width = flight.clamp(remaining / flight.rescueWindow * 100, 0, 100) + '%';
+    change('distress-task', tether ? 'Crew crossing · ' + tether.remaining.toFixed(1) + ' s' : 'Rescue the crew for an extra finding and 8 s to evacuate.');
+    const button = get('intercept');
+    button.disabled = paused || !!tether || (enRoute && !inRange);
+    change('intercept', tether ? 'Hold position' : inRange ? 'R · Deploy rescue tether' : enRoute ? 'Intercept underway' : 'R · Plot intercept');
   }
 
   function percent(id, number) {
@@ -190,7 +214,7 @@
     const able = !paused && flight.available(state, close);
     const surveyed = close && state.findings.has(close.id);
     const sampling = state.survey;
-    const choosing = able && close.id !== 'home' && !surveyed && !sampling;
+    const choosing = able && close.id !== 'home' && close.kind !== 'rescue' && !surveyed && !sampling;
     const sweep = get('sweep');
     const core = get('core');
     const special = get('special');
@@ -202,7 +226,7 @@
     special.disabled = paused;
     if (sampling) {
       special.dataset.action = 'abort';
-      change('special', 'Abort survey');
+      change('special', sampling.mode === 'rescue' ? 'Release tether' : 'Abort survey');
     } else if (canJump || canLeave) {
       special.dataset.action = canJump ? 'relay' : 'leave';
       change('special', canJump ? 'J  ·  Jump to Haven Gate' : 'E  ·  Deliver findings');
@@ -210,8 +234,8 @@
     let status = 'STANDBY';
     let hint = 'Hold near a world to survey.';
     if (sampling) {
-      status = sampling.mode === 'core' ? 'CORING' : 'SWEEPING';
-      hint = 'Sample acquiring · ' + Math.max(0, sampling.remaining).toFixed(1) + ' s';
+      status = sampling.mode === 'rescue' ? 'TETHERED' : sampling.mode === 'core' ? 'CORING' : 'SWEEPING';
+      hint = sampling.mode === 'rescue' ? 'Hold position for crew transfer.' : 'Sample acquiring · ' + Math.max(0, sampling.remaining).toFixed(1) + ' s';
     } else if (canLeave) {
       status = 'EXTRACTION OPEN';
       hint = 'Return the findings to complete this expedition.';
@@ -224,6 +248,9 @@
     } else if (surveyed) {
       status = 'CATALOGUED';
       hint = 'Choose your next destination.';
+    } else if (able && close.kind === 'rescue') {
+      status = 'RESCUE IN RANGE';
+      hint = 'Deploy the tether before the beacon fails.';
     } else if (close?.id === 'home' && state.phase === 'flying') {
       hint = 'Deliver three findings to open Haven Gate.';
     }
@@ -245,6 +272,7 @@
       const lock = flight.locked(state, flight.byId(option.value));
       option.disabled = lock;
       if (option.value === 'archive') option.textContent = lock ? 'Uncharted signal' : 'Last Archive';
+      if (option.value === flight.rescueSite.id) option.hidden = lock;
     }
     if (targets.value !== state.selected) targets.value = state.selected;
     targets.disabled = paused || ['won', 'lost'].includes(state.phase);
@@ -263,7 +291,7 @@
     const speed = Math.round(Math.hypot(state.velocity.x, state.velocity.y));
     let mode = state.phase === 'won' ? 'EVACUATION COMPLETE' : state.phase === 'lost' ? 'FLIGHT TERMINATED' : 'AT HAVEN GATE';
     if (state.phase === 'flying') {
-      const control = state.survey ? 'SAMPLING' : state.autopilot ? 'GUIDANCE' : state.hold ? 'HOLDING' : 'MANUAL';
+      const control = state.survey?.mode === 'rescue' ? 'TETHERED' : state.survey ? 'SAMPLING' : state.autopilot ? 'GUIDANCE' : state.hold ? 'HOLDING' : 'MANUAL';
       mode = paused ? 'FLIGHT PAUSED' : control + '  ·  ' + speed + ' M/S' + (sheltered ? '  ·  SHADOW' : '');
     }
     change('mode', mode);
@@ -286,6 +314,7 @@
       }
     }
     updateSurvey();
+    updateRescue();
     updateLog();
   }
 

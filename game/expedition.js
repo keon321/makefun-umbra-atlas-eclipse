@@ -2,6 +2,9 @@
   'use strict';
 
   const center = { x: 366, y: 322 };
+  const rescueSite = { id: 'meridian', name: 'Meridian Lifeboat', x: 904, y: 389, r: 17, kind: 'rescue', tint: '#f1af8c', tag: 'Distress signal', reward: 'Recover the survivors and their evacuation charts.' };
+  const rescueWindow = 26;
+  const couplingTime = 3.2;
   const chart = [
     { id: 'home', name: 'Haven Gate', x: 838, y: 527, r: 25, kind: 'gate', tint: '#9de4da', tag: 'Extraction', reward: 'Return with three findings to open the gate.' },
     { id: 'boreal', name: 'Boreal', x: 680, y: 441, r: 52, kind: 'ice', tint: '#9ecce1', tag: 'Propellant', reward: 'Recover frozen propellant from the ice shelf.', value: 16, bonus: 'fuel' },
@@ -12,6 +15,7 @@
     { id: 'nacre', name: 'Nacre', x: 266, y: 509, r: 37, kind: 'opal', tint: '#b0a0df', tag: 'Time reserve', reward: 'A clock crystal extends the evacuation window.', value: 39, bonus: 'time' },
     { id: 'ashen', name: 'Ashen Crown', x: 160, y: 229, r: 40, kind: 'rock', tint: '#b3b5a8', tag: 'Deep survey', reward: 'An old instrument triangulates the hidden archive.', value: 43, bonus: 'archive' },
     { id: 'archive', name: 'Last Archive', x: 266, y: 100, r: 26, kind: 'archive', tint: '#eed6a4', tag: 'Lost signal', reward: 'Recover the last recording of the system before the flare.', value: 76, bonus: 'record' },
+    rescueSite,
   ];
 
   const length = Math.hypot;
@@ -22,7 +26,9 @@
     return { x: (b.x - a.x) / d, y: (b.y - a.y) / d };
   };
   const byId = id => chart.find(site => site.id === id);
-  const locked = (state, site) => site.id === 'archive' && !state.upgrades.has('archive') && state.findings.size < 4;
+  const locked = (state, site) => site.kind === 'rescue'
+    ? state.rescue.phase !== 'signal'
+    : site.id === 'archive' && !state.upgrades.has('archive') && state.findings.size < 4;
 
   function newFlight() {
     return {
@@ -31,6 +37,7 @@
       position: { x: 896, y: 562 }, velocity: { x: 0, y: 0 }, heading: -2.6,
       power: 0, fuel: 100, hull: 100, science: 0, selected: 'boreal',
       findings: new Map(), upgrades: new Set(), survey: null, relayUsed: false,
+      rescue: { phase: 'silent', expires: 0 },
       log: [{ label: 'Flight plan loaded', text: 'Recover three findings and return to Haven Gate.', kind: 'nav', time: 0 }],
       path: [], lastTrail: -1, message: '', end: '',
     };
@@ -94,7 +101,7 @@
 
   function beginSurvey(state, mode) {
     const site = currentSite(state);
-    if (!available(state, site) || site.id === 'home' || state.findings.has(site.id) || state.survey) return false;
+    if (!available(state, site) || site.id === 'home' || site.kind === 'rescue' || state.findings.has(site.id) || state.survey) return false;
     const stats = statsFor(site, mode);
     if (state.fuel < stats.cost) {
       state.message = 'Insufficient propellant for this survey.';
@@ -112,8 +119,33 @@
 
   function cancelSurvey(state) {
     if (!state.survey) return;
-    log(state, 'Survey aborted', 'Propellant spent on sampling is gone.', 'hazard');
+    if (state.survey.mode === 'rescue') {
+      log(state, 'Tether released', 'You can try again before the lifeboat signal fails.', 'hazard');
+    } else {
+      log(state, 'Survey aborted', 'Propellant spent on sampling is gone.', 'hazard');
+    }
     state.survey = null;
+  }
+
+  function linkLifeboat(state) {
+    if (state.rescue.phase !== 'signal' || !available(state, rescueSite) || state.survey) return false;
+    state.autopilot = false;
+    state.hold = true;
+    state.velocity.x *= .3;
+    state.velocity.y *= .3;
+    state.survey = { site: rescueSite, mode: 'rescue', science: 48, duration: couplingTime, remaining: couplingTime };
+    log(state, 'Tether deployed', 'Hold position while the crew crosses. Manual thrust releases the tether.');
+    return true;
+  }
+
+  function expireRescue(state) {
+    state.rescue.phase = 'expired';
+    if (state.survey?.mode === 'rescue') state.survey = null;
+    if (state.selected === rescueSite.id) {
+      state.selected = 'home';
+      state.autopilot = false;
+    }
+    log(state, 'Meridian signal lost', 'The rescue window closed. The expedition continues.', 'hazard');
   }
 
   function finalizeSurvey(state) {
@@ -121,6 +153,13 @@
     state.survey = null;
     state.science += science;
     state.findings.set(site.id, mode);
+    if (mode === 'rescue') {
+      state.rescue.phase = 'aboard';
+      state.deadline += 8;
+      if (state.selected === site.id) state.selected = 'home';
+      log(state, 'Meridian crew aboard', 'Their timing charts add 8 seconds to the evacuation window.', 'find');
+      return;
+    }
     const full = mode === 'core';
     const findings = {
       fuel: () => { state.fuel = Math.min(100, state.fuel + (full ? 36 : 19)); return 'Propellant recovered.'; },
@@ -258,6 +297,11 @@
       state.sequence++;
       state.wave = { started: state.elapsed, radius: 98 };
       state.nextFlare += 22;
+      if (state.sequence === 1) {
+        state.rescue.phase = 'signal';
+        state.rescue.expires = state.elapsed + rescueWindow;
+        log(state, 'Meridian SOS detected', 'The lifeboat beacon has ' + rescueWindow + ' seconds of power. Plot an intercept to answer.', 'hazard');
+      }
     }
     if (state.wave) {
       state.wave.radius = 98 + (state.elapsed - state.wave.started) * 104;
@@ -269,6 +313,7 @@
       if (state.wave.radius > 1080) state.wave = null;
     }
     state.exposure = Math.max(0, state.exposure - seconds * 1.8);
+    if (state.rescue.phase === 'signal' && state.elapsed >= state.rescue.expires) expireRescue(state);
     if (state.survey) {
       state.survey.remaining -= seconds;
       if (state.survey.remaining <= 0) finalizeSurvey(state);
@@ -288,5 +333,5 @@
 
   globalThis.Expedition = { chart, center, distance, direction, clamp, byId, locked, newFlight,
     start, target, berth, shelterAt, statsFor, currentSite, available, beginSurvey, cancelSurvey,
-    relay, extract, step };
+    rescueSite, rescueWindow, linkLifeboat, relay, extract, step };
 })();

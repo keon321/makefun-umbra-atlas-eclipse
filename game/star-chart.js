@@ -245,7 +245,39 @@
     ctx.restore();
   }
 
+  function paintLifeboat(ctx, site, state) {
+    if (locked(state, site)) return;
+    const { x, y, tint } = site;
+    const linking = state.survey?.mode === 'rescue';
+    ctx.save();
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 5]);
+    circle(ctx, x, y, 29); ctx.stroke();
+    if (linking) {
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(state.position.x, state.position.y); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#43242b';
+    ctx.fillRect(x - 11, y - 5, 22, 10);
+    ctx.strokeRect(x - 11, y - 5, 22, 10);
+    ctx.fillStyle = '#ffebc9';
+    ctx.fillRect(x - 5, y - 2, 10, 4);
+    ctx.textAlign = 'center';
+    ctx.font = '700 13px Consolas, monospace';
+    ctx.strokeStyle = '#0b1722';
+    ctx.lineWidth = 4;
+    ctx.strokeText('MERIDIAN SOS', x, y + 47);
+    ctx.fillStyle = tint;
+    ctx.fillText('MERIDIAN SOS', x, y + 47);
+    ctx.restore();
+  }
+
   function paintSite(ctx, site, state, textures) {
+    if (site.kind === 'rescue') {
+      paintLifeboat(ctx, site, state);
+      return;
+    }
     const hidden = locked(state, site);
     const selected = state.selected === site.id;
     const visit = state.findings.has(site.id);
@@ -297,7 +329,7 @@
     const point = berth(site);
     if (distance(state.position, point) < 28) return;
     ctx.save();
-    ctx.strokeStyle = state.autopilot ? '#b0efe1bb' : '#8fcdb86d';
+    ctx.strokeStyle = site.kind === 'rescue' ? site.tint : state.autopilot ? '#b0efe1bb' : '#8fcdb86d';
     ctx.setLineDash([5, 6]);
     ctx.beginPath();
     ctx.moveTo(state.position.x, state.position.y);
@@ -435,7 +467,8 @@
     ctx.fillStyle = state.survey ? '#f9e6b0' : '#83b1b89a'; ctx.fillRect(scanX, 0, 1, h);
     ctx.fillStyle = '#0b1720c8'; ctx.fillRect(7, h - 22, 104, 15);
     ctx.fillStyle = '#c9e1d6'; ctx.font = '10px Consolas, monospace'; ctx.textAlign = 'left';
-    const label = state.survey ? 'SAMPLE ' + Math.floor(progress * 100) + '%' : 'SPECTRAL RETURN';
+    const reading = state.survey?.mode === 'rescue' ? 'CREW ' : 'SAMPLE ';
+    const label = state.survey ? reading + Math.floor(progress * 100) + '%' : 'SPECTRAL RETURN';
     ctx.fillText(label, 10, h - 11);
   }
 

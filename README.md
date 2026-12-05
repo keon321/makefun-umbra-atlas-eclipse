@@ -13,6 +13,7 @@ Open `game/index.html` in Chrome. The game runs offline from its own files.
 - Click a planet or choose it in the destination selector to plot a course. Use **WASD** or the arrow keys for manual thrust and **Space** to brake.
 - Slow down within survey range. **F** sweeps for a quick finding, **C** extracts a core for more science and a deeper reward. Each site can be surveyed once.
 - Core Echo Relay to unlock a one-time return jump with **J**. At Haven Gate, press **E** to deliver at least three findings.
+- The first flare reveals the Meridian SOS. Press **R** to plot an intercept, then press **R** in range to deploy a tether. Hold position until the crew crosses. Their charts count as one finding and add eight seconds to the evacuation clock.
 - **Esc** pauses or resumes the flight. Audio is optional.
 
 For a short route, use Boreal, Vesper and Anvil Station. For a deeper survey, take on Cinder and Nacre, then look for the Last Archive. The countdown and flares keep running while you sample.

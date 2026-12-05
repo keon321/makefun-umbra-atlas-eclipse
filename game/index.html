@@ -45,6 +45,12 @@
           <div class="chart-tag"><b>◇</b> <span>Finding</span><b class="shadow-key">▱</b> <span>Flare shadow</span></div>
           <div class="flight-mode" id="mode">AT HAVEN GATE</div>
         </div>
+        <section class="distress" id="distress" aria-label="Meridian distress signal" hidden>
+          <div class="distress-label"><span>MERIDIAN SOS</span><time id="distress-time"></time></div>
+          <div class="distress-meter" aria-hidden="true"><i id="distress-bar"></i></div>
+          <p id="distress-task"></p>
+          <button id="intercept" type="button"></button>
+        </section>
       </section>
       <aside class="rail" aria-label="Mission computer">
         <section class="destination">
@@ -74,6 +80,7 @@
       <span><kbd>SPACE</kbd> Brake</span>
       <span><kbd>CLICK</kbd> Plot course</span>
       <span><kbd>F</kbd> Sweep <kbd>C</kbd> Core</span>
+      <span><kbd>R</kbd> Rescue</span>
       <span><kbd>E</kbd> Extract <kbd>J</kbd> Relay</span>
       <span><kbd>ESC</kbd> Pause</span>
     </footer>
