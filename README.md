@@ -12,8 +12,11 @@ Open `game/index.html` in Chrome. The game runs offline from its own files.
 
 - Click a planet or choose it in the destination selector to plot a course. Use **WASD** or the arrow keys for manual thrust and **Space** to brake.
 - Slow down within survey range. **F** sweeps for a quick finding, **C** extracts a core for more science and a deeper reward. Each site can be surveyed once.
+- At Boreal, press **L** in range to land for 4% fuel. Drive the rover with **WASD** around the ice ridges to collect the sample, then return to the landing pad and press **L** to take off. Driving consumes fuel and collisions damage the shared hull. The clock and flares continue; delivering the sample awards 45 science and the Boreal core reward. This replaces that world's sweep or core finding.
 - Core Echo Relay to unlock a one-time return jump with **J**. At Haven Gate, press **E** to deliver at least three findings.
 - The first flare reveals the Meridian SOS. Press **R** to plot an intercept, then press **R** in range to deploy a tether. Hold position until the crew crosses. Their charts count as one finding and add eight seconds to the evacuation clock.
+- In rescue range, the standard tether takes 3.2 seconds without a fuel charge. The fast transfer button spends 8% fuel and takes 1.4 seconds; cancelling the tether does not refund the fuel.
+- Press **V** to switch between the star chart and the cockpit. Click visible targets or use the destination selector to navigate.
 - **Esc** pauses or resumes the flight. Audio is optional.
 
 For a short route, use Boreal, Vesper and Anvil Station. For a deeper survey, take on Cinder and Nacre, then look for the Last Archive. The countdown and flares keep running while you sample.

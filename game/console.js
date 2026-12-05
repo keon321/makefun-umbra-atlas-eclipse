@@ -4,6 +4,8 @@
   const flight = Expedition;
   const get = id => document.getElementById(id);
   const map = StarChart.makeMap(get('map'));
+  const cockpit = Cockpit.makeView(get('cockpit'));
+  const surface = Surface.makeView(get('surface'));
   const scope = get('scope');
   const targets = get('targets');
   const keys = new Set();
@@ -12,6 +14,7 @@
   let audio;
   let paused = false;
   let sound = false;
+  let cockpitActive = false;
   let lastLog;
   let lastPhase;
   let lastSequence = 0;
@@ -91,6 +94,22 @@
   get('launch').addEventListener('click', start);
   get('restart').addEventListener('click', restart);
   get('pause').addEventListener('click', pause);
+  function toggleView() {
+    if (state.surface) return;
+    cockpitActive = !cockpitActive;
+    get('map').hidden = cockpitActive;
+    get('cockpit').hidden = !cockpitActive;
+    get('view').textContent = cockpitActive ? 'System map' : 'Cockpit view';
+    get('view').setAttribute('aria-pressed', cockpitActive);
+  }
+  get('view').addEventListener('click', toggleView);
+  function surfaceAction() {
+    if (paused || state.phase !== 'flying') return;
+    const changed = state.surface ? flight.takeoff(state) : flight.land(state);
+    if (changed) keys.clear();
+    update();
+  }
+  get('land').addEventListener('click', surfaceAction);
   get('sweep').addEventListener('click', () => survey('remote'));
   get('core').addEventListener('click', () => survey('core'));
   get('special').addEventListener('click', () => {
@@ -119,8 +138,13 @@
   });
   targets.addEventListener('change', event => select(event.target.value));
   get('intercept').addEventListener('click', respondToRescue);
+  get('rescue-fast').addEventListener('click', () => transfer(current => flight.linkLifeboat(current, true)));
   get('map').addEventListener('pointerdown', event => {
     const site = map.hit(event.clientX, event.clientY);
+    if (site) select(site.id);
+  });
+  get('cockpit').addEventListener('pointerdown', event => {
+    const site = cockpit.hit(event.clientX, event.clientY);
     if (site) select(site.id);
   });
   window.addEventListener('keydown', event => {
@@ -136,6 +160,8 @@
     }
     if (event.repeat) return;
     if (event.code === 'Escape') pause();
+    if (event.code === 'KeyV' && !(event.target instanceof HTMLSelectElement)) toggleView();
+    if (event.code === 'KeyL' && !(event.target instanceof HTMLSelectElement)) surfaceAction();
     if (event.code === 'KeyF') survey('remote');
     if (event.code === 'KeyC') survey('core');
     if (event.code === 'KeyE') transfer(flight.extract);
@@ -166,17 +192,20 @@
   }
 
   function updateRescue() {
-    const active = state.phase === 'flying' && state.rescue.phase === 'signal';
+    const active = state.phase === 'flying' && !state.surface && state.rescue.phase === 'signal';
     get('distress').hidden = !active;
     if (!active) return;
     const tether = state.survey?.mode === 'rescue' ? state.survey : null;
-    const inRange = flight.available(state, flight.rescueSite);
+    const inRange = !state.surface && flight.available(state, flight.rescueSite);
     const enRoute = state.autopilot && state.selected === flight.rescueSite.id;
     const remaining = state.rescue.expires - state.elapsed;
     change('distress-time', clock(remaining));
     get('distress-bar').style.width = flight.clamp(remaining / flight.rescueWindow * 100, 0, 100) + '%';
     change('distress-task', tether ? 'Crew crossing · ' + tether.remaining.toFixed(1) + ' s' : 'Rescue the crew for an extra finding and 8 s to evacuate.');
     const button = get('intercept');
+    if (!tether) change('distress-task', 'Standard transfer: 3.2 s, free. Fast transfer: 1.4 s, 8% fuel. Crew adds one finding and 8 s.');
+    get('rescue-fast').hidden = !inRange || !!tether;
+    get('rescue-fast').disabled = paused || state.fuel < 8;
     button.disabled = paused || !!tether || (enRoute && !inRange);
     change('intercept', tether ? 'Hold position' : inRange ? 'R · Deploy rescue tether' : enRoute ? 'Intercept underway' : 'R · Plot intercept');
   }
@@ -211,13 +240,18 @@
 
   function updateSurvey() {
     const close = flight.currentSite(state);
-    const able = !paused && flight.available(state, close);
+    const able = !paused && !state.surface && flight.available(state, close);
     const surveyed = close && state.findings.has(close.id);
     const sampling = state.survey;
     const choosing = able && close.id !== 'home' && close.kind !== 'rescue' && !surveyed && !sampling;
     const sweep = get('sweep');
     const core = get('core');
     const special = get('special');
+    const land = get('land');
+    land.hidden = state.phase !== 'flying' || (!state.surface && !(able && close.id === 'boreal' && !surveyed && !sampling));
+    land.disabled = paused || state.phase !== 'flying' || (state.surface ? flight.distance(state.surface, flight.surfacePad) > 55 : state.fuel < 4);
+    land.querySelector('span').textContent = state.surface ? 'Take off at landing pad' : 'Land on Boreal';
+    land.querySelector('small').textContent = state.surface ? 'RETURN TO PAD' : '4% FUEL';
     sweep.disabled = !choosing || state.fuel < 2;
     core.disabled = !choosing || state.fuel < 7;
     const canJump = able && close.id === 'echo' && state.upgrades.has('relay') && !state.relayUsed;
@@ -233,7 +267,10 @@
     }
     let status = 'STANDBY';
     let hint = 'Hold near a world to survey.';
-    if (sampling) {
+    if (state.surface) {
+      status = 'SURFACE EXPEDITION';
+      hint = state.surface.sample ? 'Return to the landing pad and press L to take off.' : 'Drive with WASD around ice ridges to the sample. Return to the pad.';
+    } else if (sampling) {
       status = sampling.mode === 'rescue' ? 'TETHERED' : sampling.mode === 'core' ? 'CORING' : 'SWEEPING';
       hint = sampling.mode === 'rescue' ? 'Hold position for crew transfer.' : 'Sample acquiring · ' + Math.max(0, sampling.remaining).toFixed(1) + ' s';
     } else if (canLeave) {
@@ -275,9 +312,33 @@
       if (option.value === flight.rescueSite.id) option.hidden = lock;
     }
     if (targets.value !== state.selected) targets.value = state.selected;
-    targets.disabled = paused || ['won', 'lost'].includes(state.phase);
+    targets.disabled = paused || !!state.surface || ['won', 'lost'].includes(state.phase);
     change('target-distance', Math.round(flight.distance(site, state.position) * 2.7) + ' KM');
     change('target-description', site.reward);
+    const options = [];
+    if (site.value) {
+      options.push('SWEEP  2% / 1.9s / +' + site.value);
+      options.push('CORE   7% / 4.4s / +' + (site.value + 15));
+      if (site.id === 'boreal') options.push('ROVER  4% + driving / +45');
+    }
+    change('target-options', options.join('\n'));
+    const berth = flight.berth(site);
+    const separation = flight.distance(state.position, berth);
+    const direction = flight.direction(state.position, berth);
+    const closing = state.velocity.x * direction.x + state.velocity.y * direction.y;
+    const inRange = flight.available(state, site);
+    const estimatedSpeed = flight.clamp(90 + closing * .3, 55, 145);
+    const eta = inRange ? 0 : Math.ceil(separation / estimatedSpeed + 1.5);
+    const burnRate = state.upgrades.has('drive') ? 1.43 : 2.03;
+    const fuelEstimate = inRange ? 0 : Math.ceil(eta * burnRate * .72);
+    const risks = [];
+    if (state.wave || state.nextFlare - state.elapsed <= eta) risks.push('flare');
+    if (state.deadline - state.elapsed <= eta + 5) risks.push('collapse');
+    if (site.id === 'meridian' && state.rescue.expires - state.elapsed <= eta + 3.2) risks.push('SOS expires');
+    if (fuelEstimate > state.fuel) risks.push('low fuel');
+    change('route-time', 'EST. ETA ~' + eta + 's');
+    change('route-fuel', 'EST. FLIGHT FUEL ~' + fuelEstimate + '%');
+    change('route-risk', risks.length ? 'RISK: ' + risks.join(' / ').toUpperCase() : 'RISK: NO IMMINENT ALERT');
     change('target-signal', state.findings.has(site.id) ? 'FINDING RECORDED' : site.tag.toUpperCase());
 
     const alert = !!state.wave;
@@ -310,6 +371,14 @@
         change('end-eyebrow', won ? rating : 'SIGNAL LOST');
         change('end-title', won ? 'The atlas is home.' : 'Expedition ended.');
         change('end-summary', state.end + ' ' + state.findings.size + ' findings · ' + state.science + ' science · ' + clock(state.elapsed) + ' flight time.');
+        if (won) {
+          const achievements = [];
+          achievements.push('Hull ' + Math.ceil(state.hull) + '%, fuel ' + Math.ceil(state.fuel) + '%');
+          achievements.push('Delivered: ' + Array.from(state.findings.keys(), id => flight.byId(id).name).join(', '));
+          if (state.findings.get('boreal') === 'surface') achievements.push('Boreal glacier sample recovered');
+          if (state.rescue.phase === 'aboard') achievements.push('Meridian crew rescued');
+          if (achievements.length) get('end-summary').textContent += ' ' + achievements.join('. ') + '.';
+        }
         get('restart').focus({ preventScroll: true });
       }
     }
@@ -337,7 +406,15 @@
       update();
       sinceUpdate = 0;
     }
-    map.render(state, pulse);
+    const onSurface = !!state.surface;
+    change('view-title', onSurface ? 'Boreal \u00b7 Glacier expedition' : 'Helios system');
+    get('surface').hidden = !onSurface;
+    get('map').hidden = onSurface || cockpitActive;
+    get('cockpit').hidden = onSurface || !cockpitActive;
+    get('view').disabled = onSurface;
+    if (onSurface) surface.render(state, pulse);
+    else if (cockpitActive) cockpit.render(state, pulse);
+    else map.render(state, pulse);
     StarChart.renderScope(scope, state, pulse);
     requestAnimationFrame(frame);
   }

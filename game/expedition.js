@@ -37,6 +37,7 @@
       position: { x: 896, y: 562 }, velocity: { x: 0, y: 0 }, heading: -2.6,
       power: 0, fuel: 100, hull: 100, science: 0, selected: 'boreal',
       findings: new Map(), upgrades: new Set(), survey: null, relayUsed: false,
+      surface: null,
       rescue: { phase: 'silent', expires: 0 },
       log: [{ label: 'Flight plan loaded', text: 'Recover three findings and return to Haven Gate.', kind: 'nav', time: 0 }],
       path: [], lastTrail: -1, message: '', end: '',
@@ -57,7 +58,7 @@
 
   function target(state, id) {
     const site = byId(id);
-    if (!site || locked(state, site) || !['ready', 'flying'].includes(state.phase)) return;
+    if (!site || locked(state, site) || state.surface || !['ready', 'flying'].includes(state.phase)) return;
     state.selected = id;
     if (state.phase === 'flying') {
       state.autopilot = true;
@@ -101,7 +102,7 @@
 
   function beginSurvey(state, mode) {
     const site = currentSite(state);
-    if (!available(state, site) || site.id === 'home' || site.kind === 'rescue' || state.findings.has(site.id) || state.survey) return false;
+    if (state.surface || !available(state, site) || site.id === 'home' || site.kind === 'rescue' || state.findings.has(site.id) || state.survey) return false;
     const stats = statsFor(site, mode);
     if (state.fuel < stats.cost) {
       state.message = 'Insufficient propellant for this survey.';
@@ -127,15 +128,78 @@
     state.survey = null;
   }
 
-  function linkLifeboat(state) {
-    if (state.rescue.phase !== 'signal' || !available(state, rescueSite) || state.survey) return false;
+  function linkLifeboat(state, fast = false) {
+    if (state.surface || state.rescue.phase !== 'signal' || !available(state, rescueSite) || state.survey) return false;
+    if (fast && state.fuel < 8) { state.message = 'Fast transfer needs 8% propellant.'; return false; }
+    if (fast) state.fuel -= 8;
     state.autopilot = false;
     state.hold = true;
     state.velocity.x *= .3;
     state.velocity.y *= .3;
-    state.survey = { site: rescueSite, mode: 'rescue', science: 48, duration: couplingTime, remaining: couplingTime };
-    log(state, 'Tether deployed', 'Hold position while the crew crosses. Manual thrust releases the tether.');
+    const duration = fast ? 1.4 : couplingTime;
+    state.survey = { site: rescueSite, mode: 'rescue', science: 48, duration, remaining: duration };
+    state.message = '';
+    log(state, fast ? 'Fast tether deployed' : 'Tether deployed', fast ? 'Emergency transfer uses 8% propellant. Hold position.' : 'Hold position while the crew crosses. Manual thrust releases the tether.');
     return true;
+  }
+
+  const surfaceRocks = [
+    { x: 345, y: 264, r: 66 }, { x: 480, y: 410, r: 65 },
+    { x: 590, y: 190, r: 66 }, { x: 735, y: 345, r: 54 },
+  ];
+  const surfacePad = { x: 135, y: 470 };
+  const surfaceSample = { x: 850, y: 160 };
+
+  function land(state) {
+    const boreal = byId('boreal');
+    if (state.surface || state.survey || state.findings.has('boreal') || !available(state, boreal)) return false;
+    if (state.fuel < 4) { state.message = 'Landing needs 4% propellant.'; return false; }
+    state.fuel -= 4;
+    state.autopilot = false;
+    state.hold = true;
+    state.velocity = { x: 0, y: 0 };
+    state.surface = { x: surfacePad.x, y: surfacePad.y, sample: false, collisionCooldown: 0 };
+    state.message = '';
+    log(state, 'Boreal landing', 'Drive to the ice sample, then return to the landing pad.');
+    return true;
+  }
+
+  function takeoff(state) {
+    const rover = state.surface;
+    if (state.phase !== 'flying' || !rover || distance(rover, surfacePad) > 55) return false;
+    state.surface = null;
+    state.message = '';
+    if (rover.sample && !state.findings.has('boreal')) {
+      state.survey = { site: byId('boreal'), mode: 'core', science: 45 };
+      finalizeSurvey(state);
+      state.findings.set('boreal', 'surface');
+      log(state, 'Glacier sample delivered', 'The rover returned the sample aboard. Boreal core rewards applied.', 'find');
+    } else log(state, 'Boreal ascent', 'Rover recovered without a sample.');
+    return true;
+  }
+
+  function driveSurface(state, seconds, axes) {
+    const rover = state.surface;
+    rover.collisionCooldown = Math.max(0, rover.collisionCooldown - seconds);
+    const magnitude = length(axes.x, axes.y);
+    if (!magnitude || state.fuel <= 0) return;
+    const next = {
+      x: clamp(rover.x + axes.x / magnitude * 100 * seconds, 25, 975),
+      y: clamp(rover.y + axes.y / magnitude * 100 * seconds, 65, 590),
+    };
+    const blocked = surfaceRocks.some(rock => distance(next, rock) < rock.r + 12);
+    if (!blocked) { rover.x = next.x; rover.y = next.y; }
+    else if (rover.collisionCooldown === 0) {
+      state.hull = Math.max(0, state.hull - 2);
+      rover.collisionCooldown = 1;
+      state.message = 'Ice ridge impact: hull -2%. Find another route.';
+    }
+    state.fuel = Math.max(0, state.fuel - seconds * .28);
+    if (!rover.sample && distance(rover, surfaceSample) < 35) {
+      rover.sample = true;
+      state.message = 'Sample secured. Return to the landing pad and press L.';
+      log(state, 'Glacier sample secured', 'Bring the sample back to the landing pad.', 'find');
+    }
   }
 
   function expireRescue(state) {
@@ -184,7 +248,7 @@
   }
 
   function relay(state) {
-    if (!state.upgrades.has('relay') || state.relayUsed || !available(state, byId('echo')) || state.survey) return false;
+    if (state.surface || !state.upgrades.has('relay') || state.relayUsed || !available(state, byId('echo')) || state.survey) return false;
     state.position = berth(byId('home'));
     state.velocity = { x: 0, y: 0 };
     state.shadow = shelterAt(state.position);
@@ -198,7 +262,7 @@
   }
 
   function extract(state) {
-    if (!available(state, byId('home')) || state.findings.size < 3) return false;
+    if (state.surface || !available(state, byId('home')) || state.findings.size < 3) return false;
     state.phase = 'won';
     state.end = 'Findings delivered to Haven Gate.';
     log(state, 'Flight recovered', 'The survey archive is secured.', 'find');
@@ -291,7 +355,8 @@
   function step(state, seconds, axes = { x: 0, y: 0, brake: false }) {
     if (state.phase !== 'flying') return;
     state.elapsed += seconds;
-    move(state, seconds, axes);
+    if (state.surface) driveSurface(state, seconds, axes);
+    else move(state, seconds, axes);
     state.shadow = shelterAt(state.position);
     if (state.elapsed >= state.nextFlare) {
       state.sequence++;
@@ -325,7 +390,7 @@
       state.hull = 0;
       state.phase = 'lost';
       state.end = 'Hull lost to radiation or collision.';
-    } else if (state.fuel <= 0 && !state.survey && length(state.velocity.x, state.velocity.y) < 8 && !available(state, byId('home'))) {
+    } else if (state.fuel <= 0 && (state.surface || (!state.survey && length(state.velocity.x, state.velocity.y) < 8 && !available(state, byId('home'))))) {
       state.phase = 'lost';
       state.end = 'Flight stranded without propellant.';
     }
@@ -333,5 +398,5 @@
 
   globalThis.Expedition = { chart, center, distance, direction, clamp, byId, locked, newFlight,
     start, target, berth, shelterAt, statsFor, currentSite, available, beginSurvey, cancelSurvey,
-    rescueSite, rescueWindow, linkLifeboat, relay, extract, step };
+    rescueSite, rescueWindow, linkLifeboat, relay, extract, land, takeoff, surfaceRocks, surfacePad, surfaceSample, step };
 })();

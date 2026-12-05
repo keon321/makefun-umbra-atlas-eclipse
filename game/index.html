@@ -20,6 +20,7 @@
         <div class="metric science"><span>SCIENCE</span><strong id="science">0</strong><small id="science-detail">0 / 3 finds</small></div>
       </div>
       <div class="switches" aria-label="Settings">
+        <button id="view" aria-pressed="false" type="button">Cockpit view</button>
         <button id="sound" aria-pressed="false" type="button">Audio off</button>
         <button id="pause" aria-pressed="false" type="button" disabled>Pause</button>
       </div>
@@ -27,8 +28,10 @@
     <main class="workspace">
       <section class="chart" aria-label="Flight map">
         <canvas id="map" width="1000" height="640" aria-label="Star chart. Select a destination on the chart or in the target selector."></canvas>
+        <canvas id="cockpit" width="1000" height="640" aria-label="Cockpit view. Select a visible destination or use the destination selector." hidden></canvas>
+        <canvas id="surface" width="1000" height="640" aria-label="Boreal surface. Drive with W A S D, collect the sample, and return to the landing pad." hidden></canvas>
         <div class="chart-top">
-          <div><span class="micro">NAVIGATION</span><h2>Helios system</h2></div>
+          <div><span class="micro">NAVIGATION</span><h2 id="view-title">Helios system</h2></div>
           <div class="status"><span id="flare-dot"></span><span id="flare">FLARE IN 00:13</span></div>
         </div>
         <div class="launch" id="brief">
@@ -50,6 +53,7 @@
           <div class="distress-meter" aria-hidden="true"><i id="distress-bar"></i></div>
           <p id="distress-task"></p>
           <button id="intercept" type="button"></button>
+          <button id="rescue-fast" type="button" hidden>Fast transfer: 8% fuel, 1.4 s</button>
         </section>
       </section>
       <aside class="rail" aria-label="Mission computer">
@@ -57,6 +61,10 @@
           <div class="section-line"><label class="micro" for="targets">DESTINATION</label><span id="target-distance"></span></div>
           <select id="targets" aria-label="Choose destination"></select>
           <p id="target-description"></p>
+          <div class="route-estimate" aria-label="Estimated route">
+            <span id="route-time"></span><span id="route-fuel"></span><span id="route-risk"></span>
+          </div>
+          <div id="target-options" class="target-options"></div>
           <p id="target-signal"></p>
         </section>
         <section class="survey" aria-label="Survey instruments">
@@ -65,6 +73,7 @@
           <div id="survey-controls">
             <button id="sweep" type="button" disabled><kbd>F</kbd><span>Remote sweep</span><small>2% FUEL</small></button>
             <button id="core" type="button" disabled><kbd>C</kbd><span>Recover core</span><small>7% FUEL</small></button>
+            <button id="land" type="button" hidden><kbd>L</kbd><span>Land on Boreal</span><small>4% FUEL</small></button>
             <button id="special" type="button" hidden></button>
           </div>
           <p id="transfer-message">Hold near a world to survey.</p>
@@ -81,12 +90,16 @@
       <span><kbd>CLICK</kbd> Plot course</span>
       <span><kbd>F</kbd> Sweep <kbd>C</kbd> Core</span>
       <span><kbd>R</kbd> Rescue</span>
+      <span><kbd>L</kbd> Land / take off</span>
+      <span><kbd>V</kbd> Change view</span>
       <span><kbd>E</kbd> Extract <kbd>J</kbd> Relay</span>
       <span><kbd>ESC</kbd> Pause</span>
     </footer>
   </div>
   <script src="expedition.js"></script>
   <script src="star-chart.js"></script>
+  <script src="cockpit.js"></script>
+  <script src="surface.js"></script>
   <script src="console.js"></script>
 </body>
 </html>
