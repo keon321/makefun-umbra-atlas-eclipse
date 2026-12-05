@@ -20,6 +20,7 @@
         <div class="metric science"><span>SCIENCE</span><strong id="science">0</strong><small id="science-detail">0 / 3 finds</small></div>
       </div>
       <div class="switches" aria-label="Settings">
+        <button id="atlas-toggle" aria-expanded="false" type="button">T · Atlas</button>
         <button id="sound" aria-pressed="false" type="button">Audio off</button>
         <button id="pause" aria-pressed="false" type="button" disabled>Pause</button>
       </div>
@@ -27,22 +28,61 @@
     <main class="workspace">
       <section class="chart" aria-label="Flight map">
         <canvas id="map" width="1000" height="640" aria-label="Star chart. Select a destination on the chart or in the target selector."></canvas>
+        <canvas id="surface" width="1000" height="640" aria-label="Rover terrain. Drive with WASD or the arrow keys." hidden></canvas>
+        <canvas id="pilot" width="1000" height="640" aria-label="Perspective flight camera. W and S approach or retreat, A and D strafe. Click a destination or the system map." hidden></canvas>
         <div class="chart-top">
-          <div><span class="micro">NAVIGATION</span><h2>Helios system</h2></div>
-          <div class="status"><span id="flare-dot"></span><span id="flare">FLARE IN 00:13</span></div>
+          <div><span class="micro" id="view-label">NAVIGATION</span><h2 id="view-title">Helios system</h2><p id="mission-goal">Recover 3 findings · Return to Haven Gate</p></div>
+          <div class="hazard-console">
+            <div class="status"><span id="flare-dot"></span><span id="flare">FLARE IN 00:13</span></div>
+            <div id="radiation-meter" class="radiation-meter" hidden>
+              <strong id="radiation-status"></strong><span id="radiation-detail"></span>
+              <i><b id="radiation-bar"></b></i>
+            </div>
+          </div>
         </div>
         <div class="launch" id="brief">
           <span class="micro">EXPEDITION BRIEF</span>
           <h2>Bring back the last light.</h2>
           <p>Recover three findings, then reach Haven Gate before Helios collapses. Fly through planetary shadows to survive the flares.</p>
+          <label class="micro" for="contract">EXPEDITION CONTRACT</label>
+          <select id="contract"><option value="standard">Pathfinder · standard</option><option value="courier">Emergency courier · hard</option><option value="archive">Deep archivist · advanced</option></select>
+          <p id="contract-brief" class="contract-brief"></p>
+          <p id="personal-best" class="personal-best"></p>
           <button class="primary" id="launch" type="button">Launch expedition <span aria-hidden="true">↗</span></button>
         </div>
         <div class="notice" id="end-panel" hidden>
           <span class="micro" id="end-eyebrow"></span><h2 id="end-title"></h2><p id="end-summary"></p>
+          <div id="debrief-stats" class="debrief-stats"></div>
+          <div id="debrief-atlas" class="debrief-atlas"></div>
+          <p id="contract-result" class="contract-result"></p>
           <button class="primary" id="restart" type="button">Fly another expedition <span aria-hidden="true">↗</span></button>
+        </div>
+        <section id="atlas-panel" class="atlas-panel" aria-label="Expedition atlas" hidden>
+          <div class="atlas-header"><div><span class="micro">EXPLORATION RECORD</span><h2>Expedition atlas</h2></div><button id="atlas-close" type="button">Close · T</button></div>
+          <p id="atlas-progress" class="atlas-progress"></p>
+          <div class="atlas-filters" aria-label="Filter destinations">
+            <button type="button" data-atlas-filter="all" aria-pressed="true">All sites</button>
+            <button type="button" data-atlas-filter="found" aria-pressed="false">Discoveries</button>
+            <button type="button" data-atlas-filter="clues" aria-pressed="false">Open leads</button>
+          </div>
+          <div id="atlas-entries" class="atlas-entries"></div>
+          <p class="atlas-foot">Live flight continues unless paused. Select an accessible site to plot its course.</p>
+        </section>
+        <section id="encounter-panel" class="encounter-panel" aria-label="Local transmission" hidden>
+          <div class="encounter-header"><span class="micro">LOCAL TRANSMISSION</span><button id="encounter-toggle" type="button" aria-expanded="false">Y · Open</button></div>
+          <div id="encounter-body" hidden><h3 id="encounter-title"></h3><p id="encounter-story"></p><div id="encounter-options"></div><p class="encounter-note">Optional signal. Leaving the site closes this transmission; flight time continues.</p></div>
+        </section>
+        <div id="flight-coach" class="flight-coach" hidden><span class="micro">FLIGHT ASSIST</span><p id="coach-text"></p></div>
+        <div id="discovery-toast" class="discovery-toast" role="status" hidden>
+          <span class="micro">DISCOVERY SECURED</span><strong id="discovery-title"></strong>
+          <p id="discovery-detail"></p>
         </div>
         <div class="chart-bottom">
           <div class="chart-tag"><b>◇</b> <span>Finding</span><b class="shadow-key">▱</b> <span>Flare shadow</span></div>
+          <div class="view-switches">
+            <button id="camera" type="button" aria-pressed="false" hidden>V · Flight view</button>
+            <button id="pilot-camera" type="button" aria-pressed="false" hidden>Q · Pilot view</button>
+          </div>
           <div class="flight-mode" id="mode">AT HAVEN GATE</div>
         </div>
       </section>
@@ -52,19 +92,41 @@
           <select id="targets" aria-label="Choose destination"></select>
           <p id="target-description"></p>
           <p id="target-signal"></p>
+          <div id="route-plan" class="route-plan" hidden>
+            <div class="section-line"><span class="micro">ROUTE ESTIMATE</span><span id="route-risk"></span></div>
+            <div class="route-metrics">
+              <div><span>ARRIVAL</span><strong id="route-time">—</strong></div>
+              <div><span>FUEL COST</span><strong id="route-fuel">—</strong></div>
+              <div><span>HULL LOSS</span><strong id="route-hull">—</strong></div>
+            </div>
+            <p id="route-return"></p>
+          </div>
         </section>
         <section class="survey" aria-label="Survey instruments">
           <div class="section-line"><h2 class="micro">FIELD INSTRUMENT</h2><span id="survey-status">STANDBY</span></div>
           <canvas id="scope" width="256" height="100" aria-hidden="true"></canvas>
           <div id="survey-controls">
-            <button id="sweep" type="button" disabled><kbd>F</kbd><span>Remote sweep</span><small>2% FUEL</small></button>
-            <button id="core" type="button" disabled><kbd>C</kbd><span>Recover core</span><small>7% FUEL</small></button>
+            <button id="sweep" type="button" disabled><kbd>F</kbd><span>Remote sweep</span><small id="sweep-cost">2% FUEL</small></button>
+            <button id="core" type="button" disabled><kbd>C</kbd><span>Recover core</span><small id="core-cost">7% FUEL</small></button>
+            <button id="land" type="button" hidden><kbd>L</kbd><span>Deploy rover</span><small id="land-cost">8% FUEL</small></button>
+            <button id="listen" type="button" hidden><kbd>R</kbd><span>Listen for signal</span><small>3% FUEL</small></button>
+            <p id="signal-status" class="signal-status" hidden></p>
+            <div id="relic-choice" hidden>
+              <p>RECOVERED CORE · CHOOSE ONE</p>
+              <button id="relic-fuel" type="button">Reserve cell <small>+28% FUEL</small></button>
+              <button id="relic-time" type="button">Stabilizer <small>+22 SEC</small></button>
+            </div>
+            <button id="rover-action" type="button" hidden></button>
+            <button id="rover-abort" type="button" hidden>Emergency ascent <small>4% FUEL · 8% HULL</small></button>
             <button id="special" type="button" hidden></button>
           </div>
           <p id="transfer-message">Hold near a world to survey.</p>
+          <button id="compare-toggle" type="button" aria-expanded="false" class="compare-toggle">Compare survey options</button>
+          <div id="survey-comparison" class="survey-comparison" hidden></div>
         </section>
         <section class="journal">
           <div class="section-line"><h2 class="micro">FLIGHT LOG</h2><span id="log-count">01 EVENT</span></div>
+          <div id="installed-upgrades" class="installed-upgrades" hidden></div>
           <ol id="log" aria-label="Recent discoveries"></ol>
         </section>
       </aside>
@@ -73,13 +135,24 @@
       <span><kbd>W A S D</kbd> Manual thrust</span>
       <span><kbd>SPACE</kbd> Brake</span>
       <span><kbd>CLICK</kbd> Plot course</span>
-      <span><kbd>F</kbd> Sweep <kbd>C</kbd> Core</span>
+      <span><kbd>F</kbd> Scan / interact <kbd>C</kbd> Core</span>
+      <span><kbd>L</kbd> Land <kbd>V</kbd> Chart <kbd>Q</kbd> Pilot</span>
+      <span><kbd>R</kbd> Listen</span>
       <span><kbd>E</kbd> Extract <kbd>J</kbd> Relay</span>
       <span><kbd>ESC</kbd> Pause</span>
     </footer>
   </div>
+  <script src="surface-mission.js"></script>
+  <script src="surface-renderer.js"></script>
+  <script src="signal-search.js"></script>
+  <script src="challenges.js"></script>
   <script src="expedition.js"></script>
+  <script src="celestial-art.js"></script>
   <script src="star-chart.js"></script>
+  <script src="flight-effects.js"></script>
+  <script src="pilot-view.js"></script>
+  <script src="atlas-planner.js"></script>
+  <script src="encounters.js"></script>
   <script src="console.js"></script>
 </body>
 </html>

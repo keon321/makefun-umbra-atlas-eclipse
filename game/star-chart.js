@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const { chart, center, direction, distance, clamp, byId, berth, locked, currentSite } = Expedition;
+  const { chart, center, direction, distance, clamp, byId, berth, locked, visible, currentSite } = Expedition;
   const TAU = Math.PI * 2;
   const wide = 1000;
   const tall = 640;
@@ -87,15 +87,23 @@
     return layer;
   }
 
+  const textureCache=new Map();
+  function planetTexture(site){
+    if(!palette[site.kind])return null;
+    if(!textureCache.has(site.id))textureCache.set(site.id,planetSurface(site,chart.indexOf(site)+1));
+    return textureCache.get(site.id);
+  }
+
   function planetSurface(site, index) {
-    const size = Math.ceil((site.r + 5) * 2) * 2;
+    const detail = 5; // Cache high-resolution planets once, then use the same world scale in both cameras.
+    const size = Math.ceil((site.r + 5) * 2) * detail;
     const layer = surfaceLayer(size, size);
     const ctx = layer.getContext('2d');
     const pixels = ctx.createImageData(size, size);
     const sun = direction(site, center);
     const base = palette[site.kind];
     const seed = index * 819;
-    const radius = site.r * 2;
+    const radius = site.r * detail;
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const nx = (x - size / 2) / radius;
@@ -111,16 +119,27 @@
           0.08 * Math.sin(138 * longitude - 60 * latitude);
         const stratum = Math.sin(25 * latitude + 0.52 * Math.sin(longitude * 7) + bias * 0.64);
         let texture = 0.96 + bias * 0.20;
-        if (site.kind === 'gas') texture = 0.92 + stratum * 0.22 + Math.sin(latitude * 56 + longitude * 2) * 0.06;
+        if (site.kind === 'gas') {
+          // Curved shear bands and nested eddies on the actual visible sphere.
+          const eddy = Math.sin(longitude * 12 + latitude * 21 + .7 * Math.sin(longitude * 29 - latitude * 12));
+          const shear = Math.sin(latitude * 28 + 1.5 * Math.sin(longitude * 7 + latitude * 8) + .38 * eddy);
+          const clouds = Math.sin(latitude * 87 + longitude * 4 + 2.1 * Math.sin(longitude * 17 + latitude * 19));
+          texture = .92 + shear * .19 + stratum * .10 + eddy * .055 + clouds * .047;
+        }
         if (site.kind === 'lava') texture = 0.76 + bias * 0.12 + Math.max(0, 1 - Math.abs(bias - 0.25) * 14) * 0.65;
         if (site.kind === 'opal') texture = (0.79 + Math.abs(stratum) * 0.22) + Math.sin((longitude - latitude) * 32 + bias * 2) * 0.14;
         if (site.kind === 'ice') texture += Math.max(0, Math.sin((latitude + longitude) * 37 + bias * 11)) ** 7 * 0.20;
-        const light = clamp(nx * sun.x * 0.88 + ny * sun.y * 0.88 + 0.61 * nz, 0, 1);
-        const brightness = (0.25 + light * 0.91) * texture;
-        const mist = Math.pow(1 - nz, 3) * (0.12 + light * 0.55);
-        const offset = (y * size + x) * 4;
-        for (let c = 0; c < 3; c++) {
-          pixels.data[offset + c] = clamp(base[c] * brightness + mist * (c === 2 ? 135 : 92), 0, 255);
+        const mat=CelestialArt.material(site.kind,longitude*.59,latitude*.88,seed);
+        const light = clamp(nx * sun.x * .83 + ny * sun.y * .83 + .57*nz,0,1);
+        const brightness=(.115+Math.pow(light,.74)*1.07)*(.28*texture+.72*mat.factor);
+        const mist=Math.pow(1-nz,3.3)*(.055+light*.67);
+        const grain=(mat.detail-.5)*5;
+        const warm=mat.heat;
+        const spec=Math.pow(clamp(.76*light+.24*nz,0,1),15)*(site.kind==='ice'?22:9);
+        const offset=(y*size+x)*4;
+        for(let c=0;c<3;c++){
+          const tint=1+(c===0?.15:c===2?-.12:0)*(warm-.3);
+          pixels.data[offset+c]=clamp(base[c]*brightness*tint+mist*[100,154,203][c]+grain+spec,0,255);
         }
         pixels.data[offset + 3] = clamp((1 - squared) * radius * 8, 0, 255);
       }
@@ -260,8 +279,8 @@
       circle(ctx, x, y, r + 13); ctx.fill();
       if (site.kind === 'gas') drawRing(ctx, site, Math.PI, TAU);
       const texture = textures.get(site.id);
-      const half = texture.width / 2;
-      ctx.drawImage(texture, x - half / 2, y - half / 2, half, half);
+      const diameter = (site.r + 5) * 2;
+      ctx.drawImage(texture, x - diameter / 2, y - diameter / 2, diameter, diameter);
       if (site.kind === 'gas') drawRing(ctx, site, 0, Math.PI);
     } else {
       drawStation(ctx, site);
@@ -276,7 +295,7 @@
     }
     const baseline = y + r + (site.kind === 'gas' ? 20 : 17);
     const name = hidden ? 'Uncharted signal' : site.name;
-    const info = visit ? '✓  ' + (state.findings.get(site.id) === 'core' ? 'CORE ABOARD' : 'SURVEYED') : site.tag.toUpperCase();
+    const info = visit ? '✓  ' + ({ core: 'CORE ABOARD', surface: 'SAMPLE ABOARD' }[state.findings.get(site.id)] || 'SURVEYED') : site.tag.toUpperCase();
     ctx.textAlign = 'center';
     ctx.font = (selected ? '600 ' : '400 ') + '17px Georgia, serif';
     ctx.strokeStyle = '#0b1722';
@@ -316,7 +335,7 @@
     ctx.restore();
   }
 
-  function paintShip(ctx, state, pulse) {
+  function paintShip(ctx, state, pulse, closeView = false) {
     for (let i = 0; i < state.path.length; i++) {
       const crumb = state.path[i];
       ctx.fillStyle = 'rgba(138,211,210,' + (i / 80 * 0.45) + ')';
@@ -326,22 +345,48 @@
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(state.heading);
-    if (state.power > 0.1) {
-      const jet = 13 + 28 * state.power + Math.sin(pulse * 39) * 4;
-      const plasma = ctx.createLinearGradient(-jet, 0, -6, 0);
-      plasma.addColorStop(0, '#b8ecff00'); plasma.addColorStop(.7, '#61ccefc0'); plasma.addColorStop(1, '#ecfeff');
-      ctx.fillStyle = plasma;
-      ctx.beginPath(); ctx.moveTo(-9, -4); ctx.quadraticCurveTo(-21, -4, -jet, 0);
-      ctx.quadraticCurveTo(-21, 4, -9, 4); ctx.closePath(); ctx.fill();
+    if(closeView) ctx.scale(1.38,1.38);
+    // The Peregrine survey craft: twin engine pods, gold radiator fins, glazed cockpit.
+    const shape=(points,fill,stroke='#183441',line=.85)=>{
+      ctx.beginPath();points.forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();
+      ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=stroke;ctx.lineWidth=line;ctx.stroke();
+    };
+    if (state.power > .06) {
+      const jet = 16 + 36 * state.power + Math.sin(pulse * 46) * 5;
+      for(const side of [-1,1]){
+        const plasma=ctx.createLinearGradient(-jet-13,0,-12,0);
+        plasma.addColorStop(0,'#40a5e900');plasma.addColorStop(.44,'#5dcbff45');
+        plasma.addColorStop(.80,'#79e1ffdc');plasma.addColorStop(1,'#f1ffff');
+        ctx.fillStyle=plasma;ctx.beginPath();ctx.moveTo(-12,side*7-2.2);
+        ctx.quadraticCurveTo(-jet*.72,side*7-3.2,-jet-13,side*7);
+        ctx.quadraticCurveTo(-jet*.7,side*7+3.2,-12,side*7+2.2);ctx.closePath();ctx.fill();
+      }
     }
-    ctx.beginPath();
-    ctx.moveTo(16, 0); ctx.lineTo(3, -5); ctx.lineTo(-9, -12); ctx.lineTo(-6, -4);
-    ctx.lineTo(-11, -2); ctx.lineTo(-11, 2); ctx.lineTo(-6, 4); ctx.lineTo(-9, 12); ctx.lineTo(3, 5); ctx.closePath();
-    ctx.fillStyle = '#eef5e3'; ctx.strokeStyle = '#152b39'; ctx.lineWidth = 2;
-    ctx.stroke(); ctx.fill();
-    ctx.fillStyle = '#277a88'; ctx.fillRect(1, -1.9, 7, 3.8);
-    ctx.fillStyle = '#ffc779'; ctx.fillRect(-8, 8, 4, 2); ctx.fillRect(-8, -10, 4, 2);
+    for(const side of [-1,1]){
+      shape([[5,side*3],[-5,side*6],[-12,side*16],[-18,side*15],[-15,side*6],[-4,side*1]],'#aabcc4');
+      shape([[-3,side*6],[-12,side*14],[-17,side*13],[-12,side*7]],'#b58c55');
+      const pod=ctx.createLinearGradient(0,side*4,0,side*11);
+      pod.addColorStop(0,'#f0f0db');pod.addColorStop(.5,'#a2b3b8');pod.addColorStop(1,'#46616e');
+      shape([[-18,side*4.3],[-5,side*4.3],[-2,side*7.2],[-6,side*10.2],[-19,side*10.2]],pod);
+      ctx.fillStyle='#b4f4ff';ctx.fillRect(-18,side*7-1.4,3,2.8);
+      ctx.fillStyle=side===1?'#e9b977':'#a4e8df';ctx.fillRect(-11,side*13-1,3,2);
+    }
+    const hull=ctx.createLinearGradient(0,-5,0,5);
+    hull.addColorStop(0,'#f9f5df');hull.addColorStop(.42,'#d0dfdd');hull.addColorStop(1,'#66818e');
+    shape([[22,0],[10,-4.5],[-7,-5.6],[-14,-2.3],[-14,2.3],[-7,5.6],[10,4.5]],hull);
+    shape([[14,0],[7,-2.7],[1,-2.5],[-1,0],[1,2.5],[7,2.7]],'#16465b','#81d1e3',.6);
+    ctx.fillStyle='#e9cb85';ctx.fillRect(-8,-1.5,4,3);
+    ctx.strokeStyle='#e5f5e6b0';ctx.lineWidth=.65;
+    ctx.beginPath();ctx.moveTo(18,0);ctx.lineTo(11,-2.1);ctx.stroke();
     ctx.restore();
+    if(closeView){
+      const speed=Math.hypot(state.velocity.x,state.velocity.y);
+      ctx.save();ctx.strokeStyle='#a4e7d6b0';ctx.lineWidth=1;ctx.setLineDash([3,4]);
+      if(speed>8){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+state.velocity.x*.35,y+state.velocity.y*.35);ctx.stroke();}
+      ctx.setLineDash([]);ctx.font='700 7px Consolas, monospace';ctx.textAlign='center';
+      ctx.fillStyle='#d2f0e6';ctx.strokeStyle='#10202c';ctx.lineWidth=2.5;
+      ctx.strokeText('PEREGRINE',x,y+32);ctx.fillText('PEREGRINE',x,y+32);ctx.restore();
+    }
     if (state.survey) {
       const progress = 1 - state.survey.remaining / state.survey.duration;
       circle(ctx, x, y, 17 + ((pulse * 32) % 38));
@@ -366,9 +411,11 @@
   function makeMap(canvas) {
     const ctx = canvas.getContext('2d');
     const sky = drawBackground();
-    const textures = new Map(chart.flatMap((site, n) => palette[site.kind] ? [[site.id, planetSurface(site, n + 1)]] : []));
+    const textures = new Map(chart.filter(site=>palette[site.kind]).map(site=>[site.id,planetTexture(site)]));
     let frame = { ratio: 1, left: 0, top: 0 };
-    function render(state, pulse) {
+    let mini = null, lastState=null;
+    function render(state, pulse, closeView = false) {
+      lastState=state;
       const scale = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.round(canvas.clientWidth * scale);
       const h = Math.round(canvas.clientHeight * scale);
@@ -376,12 +423,22 @@
       if (w !== canvas.width || h !== canvas.height) {
         canvas.width = w; canvas.height = h;
       }
-      const ratio = Math.min(w / wide, h / tall);
-      frame = { ratio: ratio / scale, left: (w - wide * ratio) / (2 * scale), top: (h - tall * ratio) / (2 * scale) };
+      const base = Math.min(w / wide, h / tall);
+      const zoom = closeView ? 2.35 : 1;
+      const ratio = base * zoom;
+      const ship = state.position, destination = byId(state.selected);
+      const look = closeView ? {
+        x: clamp(ship.x * .8 + destination.x * .2, wide / (2 * zoom), wide - wide / (2 * zoom)),
+        y: clamp(ship.y * .8 + destination.y * .2, tall / (2 * zoom), tall - tall / (2 * zoom))
+      } : { x: wide / 2, y: tall / 2 };
+      frame = { ratio: ratio / scale, left: (w / 2 - look.x * ratio) / scale,
+        top: (h / 2 - look.y * ratio) / scale };
+      mini = null;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#0b1721'; ctx.fillRect(0, 0, w, h);
-      ctx.setTransform(ratio, 0, 0, ratio, frame.left * scale, frame.top * scale);
       ctx.save();
+      ctx.beginPath(); ctx.rect((w-wide*base)/2,(h-tall*base)/2,wide*base,tall*base);ctx.clip();
+      ctx.setTransform(ratio, 0, 0, ratio, frame.left * scale, frame.top * scale);
       ctx.beginPath(); ctx.rect(0, 0, wide, tall); ctx.clip();
       ctx.drawImage(sky, 0, 0);
       drawSun(ctx, pulse);
@@ -390,17 +447,60 @@
         if (site.r >= 35) shade(ctx, site, state.shadow?.id === site.id);
       }
       paintRoute(ctx, state);
-      for (const site of chart) paintSite(ctx, site, state, textures);
-      paintShip(ctx, state, pulse);
+      // A single bearing is a ray, not an exposed target coordinate.
+      if(!state.signal.revealed){
+        ctx.save();ctx.strokeStyle='#d2c5ffc0';ctx.lineWidth=1.5;ctx.setLineDash([6,7]);
+        for(const b of state.signal.bearings){
+          ctx.beginPath();ctx.moveTo(b.x,b.y);ctx.lineTo(b.x+Math.cos(b.angle)*900,b.y+Math.sin(b.angle)*900);ctx.stroke();
+          circle(ctx,b.x,b.y,7);ctx.stroke();
+        }
+        ctx.restore();
+      }
+      for (const site of chart) if(visible(state,site)) paintSite(ctx, site, state, textures);
+      paintShip(ctx, state, pulse, closeView);
       if (state.exposure > .08) {
         ctx.fillStyle = 'rgba(198,95,63,' + state.exposure * .24 + ')'; ctx.fillRect(0, 0, wide, tall);
       }
       ctx.restore();
+      if(closeView) {
+        // Real system chart stays accessible in the enlarged flight camera.
+        ctx.setTransform(scale,0,0,scale,0,0);
+        const width=w/scale,height=h/scale;
+        const mw=Math.min(222,width*.31),mh=mw*tall/wide;
+        const mx=width-mw-17,my=height-mh-61;
+        mini={x:mx,y:my,w:mw,h:mh};
+        ctx.fillStyle='#08141bea';ctx.fillRect(mx,my-24,mw,mh+24);
+        ctx.strokeStyle='#6ea7b8';ctx.lineWidth=1;ctx.strokeRect(mx+.5,my-24+.5,mw-1,mh+23);
+        ctx.fillStyle='#c8eee5';ctx.font='bold 11px Consolas, monospace';ctx.textAlign='left';
+        ctx.fillText('SYSTEM CHART · CLICK',mx+9,my-8);
+        ctx.save();ctx.translate(mx,my);ctx.scale(mw/wide,mh/tall);
+        ctx.beginPath();ctx.rect(0,0,wide,tall);ctx.clip();
+        ctx.drawImage(sky,0,0);
+        circle(ctx,center.x,center.y,88);ctx.fillStyle='#ca925d';ctx.fill();
+        for(const site of chart){
+          if(!visible(state,site))continue;
+          circle(ctx,site.x,site.y,Math.max(site.r,18));ctx.fillStyle=site.tint;ctx.fill();
+          if(site.id===state.selected){circle(ctx,site.x,site.y,site.r+12);ctx.strokeStyle='#eaffcc';ctx.lineWidth=5;ctx.stroke();}
+        }
+        ctx.strokeStyle='#d6f0e3';ctx.lineWidth=5;ctx.setLineDash([18,13]);
+        ctx.beginPath();ctx.moveTo(ship.x,ship.y);ctx.lineTo(destination.x,destination.y);ctx.stroke();ctx.setLineDash([]);
+        circle(ctx,ship.x,ship.y,22);ctx.fillStyle='#eaffff';ctx.fill();
+        ctx.strokeStyle='#a3e7d6';ctx.lineWidth=4;
+        ctx.strokeRect(look.x-wide/zoom/2,look.y-tall/zoom/2,wide/zoom,tall/zoom);
+        ctx.restore();
+        ctx.textAlign='left';ctx.fillStyle='#10232ae8';ctx.fillRect(18,height-104,184,39);
+        ctx.fillStyle='#d5f1e8';ctx.font='bold 13px Consolas, monospace';
+        ctx.fillText(Math.round(Math.hypot(state.velocity.x,state.velocity.y))+' m/s  ·  '+(state.shadow?'SHELTER':'OPEN SPACE'),29,height-81);
+      }
     }
     function hit(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
-      const point = { x: (clientX - rect.left - frame.left) / frame.ratio, y: (clientY - rect.top - frame.top) / frame.ratio };
-      return chart.find(site => distance(site, point) < Math.max(34, site.r + 12));
+      const x = clientX-rect.left, y = clientY-rect.top;
+      const point = mini&&x>=mini.x&&x<=mini.x+mini.w&&y>=mini.y&&y<=mini.y+mini.h
+        ? {x:(x-mini.x)*wide/mini.w,y:(y-mini.y)*tall/mini.h}
+        : { x: (x - frame.left) / frame.ratio, y: (y - frame.top) / frame.ratio };
+      return chart.filter(site => (!lastState||visible(lastState,site)) && distance(site, point) < Math.max(34, site.r + 12))
+        .sort((a,b)=>distance(a,point)-distance(b,point))[0];
     }
     return { render, hit };
   }
@@ -439,5 +539,5 @@
     ctx.fillText(label, 10, h - 11);
   }
 
-  globalThis.StarChart = { makeMap, renderScope };
+  globalThis.StarChart = { makeMap, renderScope, planetTexture };
 })();

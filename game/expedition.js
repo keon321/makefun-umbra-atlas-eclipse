@@ -12,6 +12,7 @@
     { id: 'nacre', name: 'Nacre', x: 266, y: 509, r: 37, kind: 'opal', tint: '#b0a0df', tag: 'Time reserve', reward: 'A clock crystal extends the evacuation window.', value: 39, bonus: 'time' },
     { id: 'ashen', name: 'Ashen Crown', x: 160, y: 229, r: 40, kind: 'rock', tint: '#b3b5a8', tag: 'Deep survey', reward: 'An old instrument triangulates the hidden archive.', value: 43, bonus: 'archive' },
     { id: 'archive', name: 'Last Archive', x: 266, y: 100, r: 26, kind: 'archive', tint: '#eed6a4', tag: 'Lost signal', reward: 'Recover the last recording of the system before the flare.', value: 76, bonus: 'record' },
+    SignalSearch.derelict,
   ];
 
   const length = Math.hypot;
@@ -22,15 +23,19 @@
     return { x: (b.x - a.x) / d, y: (b.y - a.y) / d };
   };
   const byId = id => chart.find(site => site.id === id);
-  const locked = (state, site) => site.id === 'archive' && !state.upgrades.has('archive') && state.findings.size < 4;
+  const visible = (state, site) => site.id !== 'wraith' || state.signal.revealed;
+  const locked = (state, site) => !visible(state,site) || (site.id === 'archive' && !state.upgrades.has('archive') && state.findings.size < 4);
 
-  function newFlight() {
+  function newFlight(contract='standard') {
+    const config=globalThis.Challenges?.config(contract)||{time:132,fuel:100,hull:100,flare:13,interval:22};
     return {
-      phase: 'ready', elapsed: 0, deadline: 132, nextFlare: 13, sequence: 0,
+      contract, initialDeadline:config.time, flareInterval:config.interval,
+      phase: 'ready', elapsed: 0, deadline:config.time, nextFlare:config.flare, sequence: 0,
       wave: null, exposure: 0, shadow: null, hold: false, autopilot: false,
       position: { x: 896, y: 562 }, velocity: { x: 0, y: 0 }, heading: -2.6,
-      power: 0, fuel: 100, hull: 100, science: 0, selected: 'boreal',
-      findings: new Map(), upgrades: new Set(), survey: null, relayUsed: false,
+      power: 0, fuel:config.fuel, hull:config.hull, science: 0, selected: 'boreal',
+      findings: new Map(), upgrades: new Set(), catalog: new Map(), encounters: new Map(), survey: null, surface: null, relayUsed: false,
+      signal: SignalSearch.newSearch(),
       log: [{ label: 'Flight plan loaded', text: 'Recover three findings and return to Haven Gate.', kind: 'nav', time: 0 }],
       path: [], lastTrail: -1, message: '', end: '',
     };
@@ -50,12 +55,13 @@
 
   function target(state, id) {
     const site = byId(id);
-    if (!site || locked(state, site) || !['ready', 'flying'].includes(state.phase)) return;
+    if (!site || locked(state, site) || state.surface || !['ready', 'flying'].includes(state.phase)) return;
     state.selected = id;
     if (state.phase === 'flying') {
       state.autopilot = true;
       state.hold = false;
       if (state.survey) cancelSurvey(state);
+      cancelListening(state);
     }
   }
 
@@ -88,13 +94,64 @@
   }
 
   function available(state, site) {
-    return state.phase === 'flying' && site && currentSite(state)?.id === site.id
+    return state.phase === 'flying' && !state.surface && site && currentSite(state)?.id === site.id
       && length(state.velocity.x, state.velocity.y) < 36;
+  }
+
+  function canLand(state, site = currentSite(state)) {
+    return available(state, site) && !!SurfaceMission.sites[site.id] && !state.survey && !state.signal.ping
+      && !state.findings.has(site.id) && state.fuel >= SurfaceMission.landingCost + SurfaceMission.ascentCost + 5;
+  }
+
+  function land(state) {
+    const site = currentSite(state);
+    if (!canLand(state, site)) return false;
+    state.fuel -= SurfaceMission.landingCost;
+    state.autopilot = false;
+    state.hold = true;
+    state.velocity = { x: 0, y: 0 };
+    state.power = 0;
+    state.selected = site.id;
+    state.surface = SurfaceMission.deploy(site.id);
+    state.message = '';
+    log(state, 'Rover deployed', 'Shared propellant and evacuation clock remain active.');
+    return true;
+  }
+
+  function leaveSurface(state, recovered) {
+    if (!state.surface || state.phase !== 'flying') return false;
+    const site = byId(state.surface.id);
+    state.surface = null;
+    state.fuel = Math.max(0, state.fuel - SurfaceMission.ascentCost);
+    if (recovered) {
+      awardFinding(state, site, 'surface', site.value + 28);
+    } else {
+      state.hull = Math.max(0, state.hull - 8);
+      log(state, 'Emergency ascent', 'The sample was lost. Thruster overload cost 8% hull.', 'hazard');
+      if (!state.hull) {
+        state.phase = 'lost';
+        state.end = 'Hull lost during emergency ascent.';
+      }
+    }
+    return true;
+  }
+
+  function surfaceAction(state) {
+    if (!state.surface || state.phase !== 'flying') return false;
+    const result = SurfaceMission.action(state.surface);
+    if (result === 'return') return leaveSurface(state, true);
+    if (result === 'bearing') log(state, 'Signal bearing recorded', 'Visit a second distinct tower to locate the archive beacon.');
+    if (result === 'triangulated') log(state, 'Archive beacon triangulated', 'Recover the beacon and return it to orbit to unlock its coordinates.');
+    return !!result;
+  }
+
+  function abortSurface(state) {
+    return leaveSurface(state, false);
   }
 
   function beginSurvey(state, mode) {
     const site = currentSite(state);
-    if (!available(state, site) || site.id === 'home' || state.findings.has(site.id) || state.survey) return false;
+    if (!available(state, site) || site.id === 'home' || state.findings.has(site.id) || state.survey || state.signal.ping) return false;
     const stats = statsFor(site, mode);
     if (state.fuel < stats.cost) {
       state.message = 'Insufficient propellant for this survey.';
@@ -105,8 +162,33 @@
     state.hold = true;
     state.velocity.x *= 0.4;
     state.velocity.y *= 0.4;
+    state.selected = site.id;
     state.survey = { site, mode, ...stats, remaining: stats.duration };
     state.message = '';
+    return true;
+  }
+
+  function listen(state) {
+    if(!SignalSearch.begin(state))return false;
+    log(state,'Listening array deployed','Hold position for 2.3 seconds; the shared clock keeps running.');
+    return true;
+  }
+  function cancelListening(state) {
+    if(!state.signal.ping)return;
+    state.signal.ping=null;
+    log(state,'Listening interrupted','The active transmission was lost; spent propellant is not refunded.','hazard');
+  }
+  function chooseRelic(state, choice) {
+    if(!SignalSearch.choose(state,choice))return false;
+    log(state,choice==='fuel'?'Reserve cell recovered':'Stabilizer activated',
+      choice==='fuel'?'Converted the core to up to 28% propellant.':'Extended the evacuation window by 22 seconds.','find');
+    return true;
+  }
+
+  function resolveEncounter(state,site,choice){
+    const result=globalThis.Encounters?.resolve(state,site,choice);
+    if(!result)return false;
+    log(state,result.title,result.detail,'find');
     return true;
   }
 
@@ -119,11 +201,20 @@
   function finalizeSurvey(state) {
     const { site, mode, science } = state.survey;
     state.survey = null;
+    awardFinding(state, site, mode, science);
+  }
+
+  function awardFinding(state, site, mode, science) {
     state.science += science;
     state.findings.set(site.id, mode);
-    const full = mode === 'core';
+    const full = mode !== 'remote';
     const findings = {
-      fuel: () => { state.fuel = Math.min(100, state.fuel + (full ? 36 : 19)); return 'Propellant recovered.'; },
+      fuel: () => {
+        const surface = mode === 'surface';
+        state.fuel = Math.min(100, state.fuel + (surface ? 44 : full ? 36 : 19));
+        if (surface) state.upgrades.add('recycler');
+        return surface ? 'Propellant recovered. Recycler cuts flight fuel burn by 18%.' : 'Propellant recovered.';
+      },
       hull: () => { state.hull = Math.min(100, state.hull + (full ? 55 : 23)); return 'Maintenance drones restored hull integrity.'; },
       relay: () => {
         if (full) { state.upgrades.add('relay'); return 'Return jump online. Press J while near the relay.'; }
@@ -140,8 +231,14 @@
       time: () => { state.deadline += full ? 23 : 9; return 'Evacuation window extended.'; },
       archive: () => { state.upgrades.add('archive'); return 'Last Archive coordinates added to the chart.'; },
       record: () => 'The archive’s last transmission is safe aboard.',
+      relic: () => {
+        if(full){state.signal.salvage='pending';return 'One charged core. Choose 28% propellant OR 22 seconds of extra time.';}
+        return 'Observatory transmission recovered. A remote sweep cannot recover its core.';
+      },
     };
-    log(state, site.name + (full ? ' · core recovered' : ' · surveyed'), findings[site.bonus](), 'find');
+    const detail=findings[site.bonus]();
+    state.catalog.set(site.id,{mode,science,detail,time:state.elapsed});
+    log(state, site.name + (mode === 'surface' ? ' · sample returned' : full ? ' · core recovered' : ' · surveyed'), detail, 'find');
   }
 
   function relay(state) {
@@ -169,6 +266,7 @@
   function flightVector(state, axes) {
     if (axes.x || axes.y) {
       if (state.survey) cancelSurvey(state);
+      cancelListening(state);
       state.autopilot = false;
       state.hold = false;
       const lengthOfAxes = length(axes.x, axes.y);
@@ -215,7 +313,7 @@
       const correction = Math.atan2(Math.sin(desired - state.heading), Math.cos(desired - state.heading));
       state.heading += correction * Math.min(1, seconds * 7);
     }
-    state.fuel = Math.max(0, state.fuel - seconds * power * (state.upgrades.has('drive') ? 1.43 : 2.03));
+    state.fuel = Math.max(0, state.fuel - seconds * power * (state.upgrades.has('drive') ? 1.43 : 2.03) * (state.upgrades.has('recycler') ? .82 : 1));
     const velocity = state.velocity;
     const towardStar = direction(state.position, center);
     const gravity = Math.min(38, 120000 / Math.max(60, distance(state.position, center)) ** 2);
@@ -252,12 +350,25 @@
   function step(state, seconds, axes = { x: 0, y: 0, brake: false }) {
     if (state.phase !== 'flying') return;
     state.elapsed += seconds;
-    move(state, seconds, axes);
+    if (state.surface) {
+      const rover = SurfaceMission.move(state.surface, seconds, axes, state.fuel);
+      state.fuel -= rover.fuel;
+      state.hull -= rover.damage;
+      if (state.fuel <= SurfaceMission.ascentCost + 1e-8) {
+        state.surface.notice = 'Driving fuel depleted. Emergency ascent is still available.';
+      }
+    } else {
+      move(state, seconds, axes);
+    }
+    const signalResult=SignalSearch.step(state,seconds);
+    if(signalResult==='bearing')log(state,'Unknown bearing recorded','Move at least 108 units and listen again from a new position.');
+    if(signalResult==='revealed')log(state,'Wraith Observatory located','A previously uncharted site is now selectable on the system chart.','find');
+    if(signalResult==='lost'||signalResult==='baseline')log(state,'Bearing rejected','Move to a clear position with stronger signal and a wider baseline.','hazard');
     state.shadow = shelterAt(state.position);
     if (state.elapsed >= state.nextFlare) {
       state.sequence++;
       state.wave = { started: state.elapsed, radius: 98 };
-      state.nextFlare += 22;
+      state.nextFlare += state.flareInterval;
     }
     if (state.wave) {
       state.wave.radius = 98 + (state.elapsed - state.wave.started) * 104;
@@ -279,14 +390,14 @@
     } else if (state.hull <= 0) {
       state.hull = 0;
       state.phase = 'lost';
-      state.end = 'Hull lost to radiation or collision.';
+      state.end = state.surface ? 'Hull lost during surface operations.' : 'Hull lost to radiation or collision.';
     } else if (state.fuel <= 0 && !state.survey && length(state.velocity.x, state.velocity.y) < 8 && !available(state, byId('home'))) {
       state.phase = 'lost';
       state.end = 'Flight stranded without propellant.';
     }
   }
 
-  globalThis.Expedition = { chart, center, distance, direction, clamp, byId, locked, newFlight,
+  globalThis.Expedition = { chart, center, distance, direction, clamp, byId, visible, locked, newFlight,
     start, target, berth, shelterAt, statsFor, currentSite, available, beginSurvey, cancelSurvey,
-    relay, extract, step };
+    canLand, land, surfaceAction, abortSurface, relay, extract, listen, chooseRelic, resolveEncounter, step };
 })();
